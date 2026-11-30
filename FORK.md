@@ -23,3 +23,8 @@ This addresses upstream issue #100's "Background Workout Recording" part.
   `./gradlew :app:testDebugUnitTest`.
 
 No schema change, no new dependency, no behaviour change for a ride that is never interrupted.
+
+## Build property `openride.updateInfix`
+`./gradlew :app:assembleDebugReal -Popenride.updateInfix=hybrid` makes the in-app updater look for a release asset
+named `openride-hybrid-*.apk`, which upstream never publishes. So a fork install, signed with a different key, is
+never offered an upstream APK it couldn't install. The default stays `real`, so upstream builds are unchanged.

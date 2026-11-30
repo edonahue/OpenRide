@@ -1,3 +1,4 @@
+// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): openride.updateInfix build property. See FORK.md.
 import java.io.ByteArrayOutputStream
 import java.util.Properties
 import javax.inject.Inject
@@ -92,7 +93,10 @@ android {
             versionNameSuffix = "-real"
             buildConfigField("boolean", "USE_REAL_BIKE_SENSOR", "true")
             // This is the build published to the bike, so it updates from the `real` asset.
-            buildConfigField("String", "UPDATE_APK_ASSET_INFIX", "\"real\"")
+            // A fork can build with -Popenride.updateInfix=<x> so its installs never offer an upstream APK
+            // they can't be updated with (different signing key).
+            val updateInfix = (project.findProperty("openride.updateInfix") as String?) ?: "real"
+            buildConfigField("String", "UPDATE_APK_ASSET_INFIX", "\"$updateInfix\"")
             // The published bike build is the one that reports (once the rider opts in). Its events
             // count as Release only when built by the release recipe; other installs are Debug.
             buildConfigField("boolean", "TELEMETRY_SEND", "true")
