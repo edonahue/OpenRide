@@ -13,14 +13,19 @@ This addresses upstream issue #100's "Background Workout Recording" part.
 - **`RideService`** (`core/ride/RideService.kt`): a foreground service that exists only while a ride is Active or
   Paused ("Ride in progress" notification; tap returns to the app). It does no work itself; it keeps the process at
   foreground priority. `specialUse` type with a subtype description; `START_NOT_STICKY`.
-- **Crash-safe checkpoints** (`core/ride/RideCheckpoint.kt`): `RideSessionManager` writes the ride's metadata at
-  start and appends per-second samples every 10 s and on pause to `files/ride-checkpoint/` (atomic metadata, an
-  append-only CSV with fsync). Stop and discard clear it. Failures never reach the ride.
-- **Recovery at launch** (`RideRecovery`): an unfinished checkpoint becomes a normal saved ride with the same
-  aggregates `stop()` computes. It's never duplicated (same profile and start time already saved), and dropped
-  when empty or when the rider was deleted.
-- **Tests:** 9 new unit tests in `RideCheckpointTest`. The full suite passes (1177/1177) with
-  `./gradlew :app:testDebugUnitTest`.
+- **Crash-safe checkpoints** (`core/ride/RideCheckpoint.kt`): one directory per ride under `files/ride-checkpoint/`
+  (synced temp-and-rename metadata, an append-only synced CSV every 10 s and on pause). Starting a new ride never
+  touches an earlier checkpoint. Torn lines are skipped and the next append starts a fresh line. A write failure
+  never interrupts the ride, but shows a one-line notice (`RideProtection`), and the missed samples are written once
+  storage recovers.
+- **Recovery at launch** (`RideRecovery`): every unfinished checkpoint becomes a saved ride with the same aggregates
+  `stop()` computes. It's removed only once the ride is in the database, or can never be (empty, duplicate, rider
+  deleted); any other failure keeps it for the next launch.
+- **Thread safety:** the ticker runs on a background dispatcher while the controls run on the main thread; all ride
+  state is behind one lock. **End ride** can't save twice, and a failed save keeps the ride paused for a retry.
+- **Screen off:** `RideService` holds a partial wake lock while recording (10 minutes while auto-paused), and elapsed
+  time follows `SystemClock.elapsedRealtime`. If the ticker ever stalls, the samples have a gap and the duration
+  stays truthful.
 
 No schema change, no new dependency, no behaviour change for a ride that is never interrupted.
 

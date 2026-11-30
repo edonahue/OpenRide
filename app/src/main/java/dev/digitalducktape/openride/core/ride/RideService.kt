@@ -13,11 +13,18 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import dev.digitalducktape.openride.MainActivity
+import dev.digitalducktape.openride.OpenRideApplication
 import dev.digitalducktape.openride.R
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /**
- * Foreground service that exists only while a ride is Active or Paused. It does no work itself: the ride
- * keeps running in [RideSessionManager] on the application's scope. Being a foreground service lifts the
+ * Foreground service that exists only while a ride is Active or Paused. The ride itself runs in
+ * [RideSessionManager] on the application's scope; this service holds a [RideWakeLock] so it keeps recording
+ * with the screen off. Being a foreground service lifts the
  * process out of the cached tier, so Android doesn't kill it (and the unsaved ride) for memory while the
  * rider has Plex, a game or a class in front. Its notification ("Ride in progress") returns to the app.
  *
@@ -33,8 +40,32 @@ class RideService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        holdCpuForRide()
         // If Android ever restarts the process, launch recovery handles the checkpoint; nothing to redeliver.
         return START_NOT_STICKY
+    }
+
+    private val scope = MainScope()
+    private var watching = false
+    private var wakeLock: RideWakeLock? = null
+
+    /** Keeps the CPU awake while the ride needs it, so recording continues with the screen off. */
+    private fun holdCpuForRide() {
+        if (watching) return
+        val manager = (application as? OpenRideApplication)?.appContainer?.rideSessionManager ?: return
+        watching = true
+        val lock = RideWakeLock(this).also { wakeLock = it }
+        scope.launch {
+            combine(manager.state, manager.autoPaused) { s, auto -> WakeHold.of(s, auto) }
+                .distinctUntilChanged()
+                .collect { lock.apply(it) }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        wakeLock?.release()
+        super.onDestroy()
     }
 
     private fun buildNotification(): Notification {

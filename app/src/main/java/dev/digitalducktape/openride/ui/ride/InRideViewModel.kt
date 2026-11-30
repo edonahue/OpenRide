@@ -8,6 +8,7 @@ import dev.digitalducktape.openride.core.profile.ActiveProfileHolder
 import dev.digitalducktape.openride.core.ride.LiveAggregates
 import dev.digitalducktape.openride.core.ride.PowerZone
 import dev.digitalducktape.openride.core.ride.RideGoal
+import dev.digitalducktape.openride.core.ride.RideProtection
 import dev.digitalducktape.openride.core.ride.RideSessionManager
 import dev.digitalducktape.openride.core.ride.RideSessionState
 import dev.digitalducktape.openride.core.route.Route
@@ -54,10 +55,20 @@ data class InRideUiState(
     val heartRatePaired: Boolean = false,
     val heartRateConnectionState: ConnectionState = ConnectionState.Unavailable,
     val autoPaused: Boolean = false,
+    /** Whether the ride is safe against a crash, and whether the last save failed. */
+    val protection: RideProtection = RideProtection.OK,
     val route: Route? = null,
     val routePosition: RoutePosition? = null,
 ) {
     val sensorsAvailable: Boolean get() = !sensorsOffline
+
+    /** The one-line notice the ride screens show when the ride isn't safe, or `null`. */
+    val protectionNotice: String?
+        get() = when (protection) {
+            RideProtection.OK -> null
+            RideProtection.UNPROTECTED -> "Backup saving paused. Your ride is still recording"
+            RideProtection.SAVE_FAILED -> "Couldn't save your ride yet. Tap End ride to try again"
+        }
     val isPaused: Boolean get() = sessionState == RideSessionState.Paused
 
     /** Whether the BPM tile should be shown at all (PRD P1-4, T17) — only once a strap is
@@ -153,8 +164,9 @@ class InRideViewModel(
         heartRateFlow,
         rideSessionManager.autoPaused,
         routeFlow,
-    ) { hr, autoPaused, route ->
-        SecondaryFlow(hr, autoPaused, route)
+        rideSessionManager.protection,
+    ) { hr, autoPaused, route, protection ->
+        SecondaryFlow(hr, autoPaused, route, protection)
     }
 
     val uiState: Flow<InRideUiState> = combine(
@@ -176,6 +188,7 @@ class InRideViewModel(
             heartRateConnectionState = secondary.hr.state,
             autoPaused = secondary.autoPaused,
             route = secondary.route,
+            protection = secondary.protection,
         )
     }.scan(InRideUiState()) { previous, next ->
         // Distance has no dedicated field on BikeMetrics/RideSample (PRD only requires
@@ -225,6 +238,7 @@ class InRideViewModel(
         val hr: HeartRateSnapshot,
         val autoPaused: Boolean,
         val route: Route?,
+        val protection: RideProtection
     )
 
     private companion object {

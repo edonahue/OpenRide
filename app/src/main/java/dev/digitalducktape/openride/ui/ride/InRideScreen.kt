@@ -67,6 +67,7 @@ fun InRideScreen(
         if (!uiState.sensorsAvailable) {
             RideNotice("Sensors not detected. Check the bike's connection")
         }
+        uiState.protectionNotice?.let { RideNotice(it) }
         if (uiState.autoPaused) {
             RideNotice("Auto-paused. Pedal to resume")
         }

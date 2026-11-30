@@ -369,6 +369,7 @@ private fun TopStripContent(
         }
 
         val statusText = when {
+            uiState.protectionNotice != null -> uiState.protectionNotice
             !uiState.sensorsAvailable -> "Sensors not detected"
             uiState.autoPaused -> "Auto-paused. Pedal to resume"
             uiState.isPaused -> "Ride paused"

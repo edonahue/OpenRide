@@ -3,6 +3,7 @@ package dev.digitalducktape.openride
 
 import android.Manifest
 import android.content.Context
+import android.os.SystemClock
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioManager
@@ -205,6 +206,7 @@ class AppContainer(private val applicationContext: Context) {
             telemetry = telemetry,
             rideTracker = rideSessionTracker,
             checkpoint = rideCheckpointStore,
+            monotonicMillis = SystemClock::elapsedRealtime,
         )
     }
 
