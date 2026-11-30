@@ -34,7 +34,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
 /** Records every call, so tests can check what [RideSessionManager] checkpoints and when. */
-private class RecordingCheckpointStore : RideCheckpointStore {
+internal class RecordingCheckpointStore : RideCheckpointStore {
     var meta: RideCheckpointMeta? = null
     val samples = mutableListOf<RideSample>()
     val earlier = linkedMapOf<String, UnfinishedRide>()
@@ -46,14 +46,18 @@ private class RecordingCheckpointStore : RideCheckpointStore {
     override fun begin(meta: RideCheckpointMeta) { check(); this.meta = meta; samples.clear() }
     override fun updateMeta(meta: RideCheckpointMeta) { check(); this.meta = meta }
     override fun append(samples: List<RideSample>) { check(); appendCalls++; this.samples += samples }
+    override fun adopt(id: String) {
+        val u = earlier.remove(id) ?: throw java.io.IOException("no such ride checkpoint")
+        meta = u.meta; samples.clear(); samples += u.samples
+    }
     override fun clear() { cleared++; meta = null; samples.clear() }
     override fun unfinished(): List<UnfinishedRide> = earlier.values.toList()
     override fun remove(id: String) { earlier.remove(id) }
     /** The process dies: the current checkpoint becomes an earlier, unfinished one. */
-    fun die() {
+    fun die(lastWriteEpochMs: Long = 0) {
         val m = meta ?: return
         val id = "ride-${++n}"
-        earlier[id] = UnfinishedRide(id, m, samples.toList())
+        earlier[id] = UnfinishedRide(id, m, samples.toList(), lastWriteEpochMs)
         meta = null
         samples.clear()
     }
@@ -77,6 +81,11 @@ class RideCheckpointTest {
         )
         bike = FakeBikeDataSource()
     }
+
+    /** What a rider tapping "Save" on every interrupted ride does. */
+    private suspend fun saveAll(store: RideCheckpointStore, repository: RideRepository = rideRepository) =
+        RideRecovery.pending(store, repository) { ProfileRepository(db.profileDao()).getProfile(it) != null }
+            .mapNotNull { runCatching { RideRecovery.save(store, repository, it) }.getOrNull() }
 
     // --- File store -----------------------------------------------------------------------
 
@@ -175,7 +184,8 @@ class RideCheckpointTest {
         val manager = RideSessionManager(bike, rideRepository, backgroundScope, checkpoint = store) { 42_000L }
         bike.setMetrics(cadenceRpm = 85, resistancePercent = 45, powerWatts = 170)
         manager.start(profileId, entry = RideEntry.HOME_QUICK_START, route = false)
-        assertEquals(RideCheckpointMeta(profileId, 42_000L, null, null), store.meta)
+        assertEquals(RideCheckpointMeta(profileId, 42_000L, null, null, manager.sessionId), store.meta)
+        assertTrue(manager.sessionId.isNotEmpty())
 
         advanceTimeBy(25_000)
         runCurrent()
@@ -317,7 +327,7 @@ class RideCheckpointTest {
         runCurrent()
         store.die()
 
-        val ride = RideRecovery.recover(store, rideRepository).single()
+        val ride = saveAll(store).single()
         assertEquals(profileId, ride.profileId)
         assertEquals(77_000L, ride.startEpochMs)
         assertEquals(20, ride.durationSec)
@@ -337,8 +347,8 @@ class RideCheckpointTest {
             store.append(listOf(sample(0), sample(1)))
             store.die()
         }
-        assertEquals(3, RideRecovery.recover(store, rideRepository).size)
-        assertTrue(RideRecovery.recover(store, rideRepository).isEmpty())
+        assertEquals(3, saveAll(store).size)
+        assertTrue(saveAll(store).isEmpty())
         assertEquals(3, db.rideDao().getStartTimes(profileId).size)
     }
 
@@ -354,7 +364,7 @@ class RideCheckpointTest {
         manager.stop()                                   // saved normally ...
         store.begin(meta); store.append(kept); store.die() // ... but the checkpoint survived a crash before clear()
 
-        assertTrue(RideRecovery.recover(store, rideRepository).isEmpty())
+        assertTrue(saveAll(store).isEmpty())
         assertEquals(1, db.rideDao().getStartTimes(profileId).size)
         assertTrue(store.earlier.isEmpty())
     }
@@ -365,7 +375,7 @@ class RideCheckpointTest {
         store.begin(RideCheckpointMeta(profileId, 1L, null, null)); store.die()
         store.begin(RideCheckpointMeta(999_999, 2L, null, null)); store.append(listOf(sample(0))); store.die()
 
-        assertTrue(RideRecovery.recover(store, rideRepository).isEmpty())
+        assertTrue(saveAll(store).isEmpty())
         assertTrue(store.earlier.isEmpty())
         assertTrue(db.rideDao().getAllRidesOnce().isEmpty())
     }
@@ -376,9 +386,9 @@ class RideCheckpointTest {
         store.begin(RideCheckpointMeta(profileId, 3L, null, null)); store.append(listOf(sample(0))); store.die()
         val broken = RideRepository(db, FailingRideDao(db.rideDao()))
 
-        assertTrue(RideRecovery.recover(store, broken).isEmpty())
+        assertTrue(saveAll(store, broken).isEmpty())
         assertEquals(1, store.earlier.size)
-        assertEquals(1, RideRecovery.recover(store, rideRepository).size)   // next launch
+        assertEquals(1, saveAll(store).size)   // next launch
     }
 
     // --- Wake lock ------------------------------------------------------------------------

@@ -86,6 +86,7 @@ import dev.digitalducktape.openride.core.sensor.BikeDataSource
 import dev.digitalducktape.openride.core.sensor.MockBikeDataSource
 import java.io.File
 import dev.digitalducktape.openride.core.ride.FileRideCheckpointStore
+import dev.digitalducktape.openride.core.ride.InterruptedRides
 import dev.digitalducktape.openride.core.ride.RideCheckpointStore
 import dev.digitalducktape.openride.core.data.Profile
 import dev.digitalducktape.openride.core.sensor.offlineFor
@@ -211,6 +212,15 @@ class AppContainer(private val applicationContext: Context) {
     }
 
     /** Crash-safe progress of the ride in progress, in app-private storage (see [RideCheckpointStore]). */
+    val interruptedRides: InterruptedRides by lazy {
+        InterruptedRides(
+            store = rideCheckpointStore,
+            repository = rideRepository,
+            manager = rideSessionManager,
+            riderName = { profileRepository.getProfile(it)?.name },
+        )
+    }
+
     val rideCheckpointStore: RideCheckpointStore by lazy {
         FileRideCheckpointStore(File(applicationContext.filesDir, "ride-checkpoint"))
     }

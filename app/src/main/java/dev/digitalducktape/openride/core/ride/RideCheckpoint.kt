@@ -19,10 +19,18 @@ data class RideCheckpointMeta(
     val startEpochMs: Long,
     val videoId: String?,
     val gamePlan: String?,
+    /** Opaque id of this ride session, kept across a resume. Not stored in the ride database. */
+    val sessionId: String = "",
 )
 
 /** A ride an earlier process started but never stopped: its metadata and every sample flushed so far. */
-data class UnfinishedRide(val id: String, val meta: RideCheckpointMeta, val samples: List<RideSample>)
+data class UnfinishedRide(
+    val id: String,
+    val meta: RideCheckpointMeta,
+    val samples: List<RideSample>,
+    /** When the checkpoint was last written (wall clock), or 0 if unknown: how long ago the ride stopped. */
+    val lastWriteEpochMs: Long = 0,
+)
 
 /**
  * Crash-safe progress for rides in progress. [RideSessionManager] begins a checkpoint when a ride starts and
@@ -38,6 +46,8 @@ interface RideCheckpointStore {
     fun updateMeta(meta: RideCheckpointMeta)
     /** Appends to the current checkpoint. */
     fun append(samples: List<RideSample>)
+    /** Makes an unfinished checkpoint the current one, so a resumed ride keeps writing to it. */
+    fun adopt(id: String)
     /** Removes the current checkpoint (the ride was saved or discarded). */
     fun clear()
     /** Every checkpoint that isn't the current one, oldest first. */
@@ -51,6 +61,7 @@ object NoOpRideCheckpointStore : RideCheckpointStore {
     override fun begin(meta: RideCheckpointMeta) = Unit
     override fun updateMeta(meta: RideCheckpointMeta) = Unit
     override fun append(samples: List<RideSample>) = Unit
+    override fun adopt(id: String) = Unit
     override fun clear() = Unit
     override fun unfinished(): List<UnfinishedRide> = emptyList()
     override fun remove(id: String) = Unit
@@ -97,6 +108,13 @@ class FileRideCheckpointStore(private val root: File) : RideCheckpointStore {
     }
 
     @Synchronized
+    override fun adopt(id: String) {
+        val dir = File(root, id)
+        if (!isCheckpointName(id) || !dir.isDirectory) throw IOException("no such ride checkpoint")
+        current = dir
+    }
+
+    @Synchronized
     override fun clear() {
         current?.deleteRecursively()
         current = null
@@ -110,8 +128,10 @@ class FileRideCheckpointStore(private val root: File) : RideCheckpointStore {
 
     @Synchronized
     override fun remove(id: String) {
-        if (id != current?.name && id.startsWith("ride-") && '/' !in id) File(root, id).deleteRecursively()
+        if (id != current?.name && isCheckpointName(id)) File(root, id).deleteRecursively()
     }
+
+    private fun isCheckpointName(id: String) = id.startsWith("ride-") && '/' !in id
 
     /** `null` when the metadata is missing or unreadable: the files stay on disk rather than being guessed at. */
     private fun read(dir: File): UnfinishedRide? = runCatching {
@@ -126,6 +146,7 @@ class FileRideCheckpointStore(private val root: File) : RideCheckpointStore {
             startEpochMs = start,
             videoId = fields["videoId"]?.takeIf { it.isNotEmpty() },
             gamePlan = fields["gamePlan"]?.takeIf { it.isNotEmpty() },
+            sessionId = fields["sessionId"].orEmpty(),
         )
         val file = File(dir, "samples.csv")
         val seen = HashSet<Int>()
@@ -135,7 +156,7 @@ class FileRideCheckpointStore(private val root: File) : RideCheckpointStore {
             .mapNotNull { parse(it) }
             .filter { seen.add(it.tSec) }
             .sortedBy { it.tSec }
-        UnfinishedRide(dir.name, meta, samples)
+        UnfinishedRide(dir.name, meta, samples, maxOf(file.lastModified(), File(dir, "meta").lastModified()))
     }.getOrNull()
 
     private fun parse(line: String): RideSample? {
@@ -166,7 +187,7 @@ class FileRideCheckpointStore(private val root: File) : RideCheckpointStore {
         writeSynced(
             tmp,
             "profileId=${meta.profileId}\nstartEpochMs=${meta.startEpochMs}\n" +
-                "videoId=${meta.videoId.orEmpty()}\ngamePlan=${meta.gamePlan.orEmpty()}\n",
+                "videoId=${meta.videoId.orEmpty()}\ngamePlan=${meta.gamePlan.orEmpty()}\nsessionId=${meta.sessionId}\n",
             append = false,
         )
         if (!tmp.renameTo(File(dir, "meta"))) throw IOException("cannot write the ride checkpoint")
@@ -174,36 +195,55 @@ class FileRideCheckpointStore(private val root: File) : RideCheckpointStore {
 }
 
 /**
- * Saves the rides earlier processes left unfinished. Called at launch.
+ * What can be done with the rides earlier processes left unfinished. Nothing is saved without the rider's say-so
+ * (see [InterruptedRides]); only checkpoints that can never become a ride are cleaned up on their own.
  *
- * A checkpoint is removed only when its ride is safely in the database, or can never be: no samples, a ride with
- * the same start already saved (a crash between saving and clearing, so never duplicated), or a rider profile
- * that has been deleted. Any other failure (storage full, database busy) keeps it for the next launch.
- *
- * @return the rides saved by this call.
+ * A checkpoint is removed only when its ride is safely in the database, when the rider discards it, or when it
+ * can never be saved: no samples, a ride with the same start already saved (a crash between saving and clearing),
+ * or a rider profile that has been deleted. Any other failure (storage full, database busy) keeps it.
  */
 object RideRecovery {
     private const val KCAL_PER_KJ = 0.96
 
-    suspend fun recover(store: RideCheckpointStore, repository: RideRepository): List<Ride> {
-        val saved = mutableListOf<Ride>()
-        for (unfinished in runCatching { store.unfinished() }.getOrDefault(emptyList())) {
-            val meta = unfinished.meta
-            val samples = unfinished.samples
+    /** Removes what can never be saved and returns the rest, oldest first. */
+    suspend fun pending(
+        store: RideCheckpointStore,
+        repository: RideRepository,
+        riderExists: suspend (Long) -> Boolean,
+    ): List<UnfinishedRide> {
+        val all = runCatching { store.unfinished() }.getOrDefault(emptyList())
+        return all.filter { ride ->
             try {
-                if (samples.isNotEmpty() && !repository.hasRideStartingAt(meta.profileId, meta.startEpochMs)) {
-                    val ride = rideFromSamples(meta, samples)
-                    saved += ride.copy(id = repository.saveRide(ride, samples))
-                }
-                store.remove(unfinished.id)
+                val hopeless = ride.samples.isEmpty() ||
+                    !riderExists(ride.meta.profileId) ||
+                    repository.hasRideStartingAt(ride.meta.profileId, ride.meta.startEpochMs)
+                if (hopeless) store.remove(ride.id)
+                !hopeless
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: SQLiteConstraintException) {
-                store.remove(unfinished.id)   // the rider was deleted: this ride has nowhere to go
             } catch (e: Exception) {
-                // keep it and try again next launch
+                true // can't tell: keep it
             }
         }
+    }
+
+    /**
+     * Saves an unfinished ride to its rider's history. Returns the saved ride, or `null` when there was nothing
+     * to save (already there, or the rider is gone). Throws, keeping the checkpoint, if the database can't be written.
+     */
+    suspend fun save(store: RideCheckpointStore, repository: RideRepository, unfinished: UnfinishedRide): Ride? {
+        val meta = unfinished.meta
+        val samples = unfinished.samples
+        var saved: Ride? = null
+        if (samples.isNotEmpty() && !repository.hasRideStartingAt(meta.profileId, meta.startEpochMs)) {
+            val ride = rideFromSamples(meta, samples)
+            saved = try {
+                ride.copy(id = repository.saveRide(ride, samples))
+            } catch (e: SQLiteConstraintException) {
+                null // the rider was deleted: this ride has nowhere to go
+            }
+        }
+        store.remove(unfinished.id)
         return saved
     }
 

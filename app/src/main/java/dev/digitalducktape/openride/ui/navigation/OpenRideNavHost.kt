@@ -1,3 +1,4 @@
+// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): shows interrupted rides. See FORK.md.
 package dev.digitalducktape.openride.ui.navigation
 
 import androidx.compose.animation.EnterTransition
@@ -9,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
@@ -31,6 +33,8 @@ import dev.digitalducktape.openride.ui.profile.ProfileSelectViewModel
 import dev.digitalducktape.openride.ui.telemetry.TelemetryInfoScreen
 import dev.digitalducktape.openride.ui.profile.HrPairingRoute
 import dev.digitalducktape.openride.ui.profile.HrPairingViewModel
+import dev.digitalducktape.openride.core.ride.RideSessionState
+import dev.digitalducktape.openride.ui.ride.InterruptedRidePrompt
 import dev.digitalducktape.openride.ui.ride.InRideScreen
 import dev.digitalducktape.openride.ui.ride.InRideViewModel
 import dev.digitalducktape.openride.ui.ride.VideoRideScreen
@@ -57,6 +61,19 @@ fun OpenRideNavHost(appContainer: AppContainer) {
             VisitDestination.EditProfile -> navController.navigate(Destinations.ProfileEdit)
         }
         appContainer.visitNavigator.consume(destination)
+    }
+
+    // An interrupted ride is raised only on the rider picker and the tabs, never over a ride or its summary.
+    val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
+    val rideState by appContainer.rideSessionManager.state.collectAsState()
+    if (rideState == RideSessionState.Idle &&
+        (currentRoute == Destinations.ProfileSelect || currentRoute == Destinations.Main)
+    ) {
+        InterruptedRidePrompt(appContainer.interruptedRides) { profileId ->
+            appContainer.activeProfileHolder.setActiveProfile(profileId)
+            navController.navigate(Destinations.Main) { popUpTo(Destinations.ProfileSelect) { inclusive = true } }
+            navController.navigate(Destinations.InRide)
+        }
     }
 
     NavHost(

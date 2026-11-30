@@ -1,4 +1,4 @@
-// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): launch-time ride recovery, RideService start/stop and the ride-state broadcast. See FORK.md.
+// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): interrupted rides, RideService start/stop and the ride-state broadcast. See FORK.md.
 package dev.digitalducktape.openride
 
 import android.app.Application
@@ -9,7 +9,6 @@ import dev.digitalducktape.openride.core.telemetry.AppOpenReporter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import dev.digitalducktape.openride.core.ride.RideRecovery
 import dev.digitalducktape.openride.core.ride.RideService
 import dev.digitalducktape.openride.core.ride.RideStateBroadcaster
 import dev.digitalducktape.openride.core.ride.RideSessionState
@@ -40,11 +39,8 @@ class OpenRideApplication : Application() {
         // process: the process can also be (re)started straight into the games host.
         appContainer.autoBackupManager.start()
 
-        // A ride the previous process never stopped (killed while another app was in front, a crash,
-        // a reboot) is saved from its checkpoint before anything else can start a new one.
-        applicationScope.launch {
-            RideRecovery.recover(appContainer.rideCheckpointStore, appContainer.rideRepository)
-        }
+        // A ride an earlier process never stopped waits for its rider's decision (resume, save or discard).
+        applicationScope.launch { appContainer.interruptedRides.refresh() }
 
         // Keep the process at foreground priority while a ride is Active or Paused, so Android doesn't
         // reclaim it (and the ride) while the rider watches Plex or plays a game on top.
@@ -62,6 +58,9 @@ class OpenRideApplication : Application() {
             elapsedSec = appContainer.rideSessionManager.elapsedSec,
             metrics = appContainer.bikeDataSource.metrics,
             scope = applicationScope,
+            sessionId = { appContainer.rideSessionManager.sessionId },
+            recoverable = { appContainer.interruptedRides.pending.value.size },
+            companionPackage = BuildConfig.COMPANION_PACKAGE,
         ).start()
 
         // PRD #22/T22: best-effort check for a newer GitHub release on launch. Silent on any

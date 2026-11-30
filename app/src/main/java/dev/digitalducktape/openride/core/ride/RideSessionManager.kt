@@ -18,6 +18,7 @@ import dev.digitalducktape.openride.core.telemetry.Telemetry
 import dev.digitalducktape.openride.core.telemetry.TelemetryBuckets
 import kotlin.math.max
 import kotlin.math.roundToInt
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -151,7 +152,12 @@ class RideSessionManager(
     /** Whether the ride in progress is protected against a crash, and whether the last save failed. */
     val protection: StateFlow<RideProtection> = _protection.asStateFlow()
 
-    private fun checkpointMeta() = RideCheckpointMeta(profileId, rideStartEpochMs, videoId, gamePlan)
+    /** Opaque id of the ride in progress (empty before the first ride), for apps that need to tell rides apart. */
+    @Volatile
+    var sessionId: String = ""
+        private set
+
+    private fun checkpointMeta() = RideCheckpointMeta(profileId, rideStartEpochMs, videoId, gamePlan, sessionId)
 
     /** Appends the samples the checkpoint doesn't have yet. Never throws; failures show in [protection]. */
     private fun flushCheckpoint() {
@@ -210,6 +216,7 @@ class RideSessionManager(
         this.videoId = videoId
         this.gamePlan = gamePlan
         rideStartEpochMs = epochMillisProvider()
+        sessionId = UUID.randomUUID().toString()
         sampleBuffer.clear()
         checkpointedCount = 0
         sumCadence = 0
@@ -240,6 +247,58 @@ class RideSessionManager(
             rideTracker?.begin(rideType)
             telemetry.track(RideStart(rideType, entry, route))
         }
+        true
+    }
+
+    /**
+     * Picks an interrupted ride back up where its checkpoint ends. It comes back **paused**, so no time passes
+     * until the rider resumes. No-op unless [RideSessionState.Idle]; returns false if it couldn't be resumed (the
+     * checkpoint is then untouched).
+     */
+    fun resumeInterrupted(unfinished: UnfinishedRide): Boolean = synchronized(lock) {
+        if (_state.value != RideSessionState.Idle || unfinished.samples.isEmpty()) return false
+        if (runCatching { checkpoint.adopt(unfinished.id) }.isFailure) return false
+
+        val meta = unfinished.meta
+        profileId = meta.profileId
+        videoId = meta.videoId
+        gamePlan = meta.gamePlan
+        rideStartEpochMs = meta.startEpochMs
+        sessionId = meta.sessionId.ifEmpty { UUID.randomUUID().toString() }
+        sampleBuffer.clear()
+        sampleBuffer.addAll(unfinished.samples)
+        sumCadence = sampleBuffer.sumOf { it.cadence.toLong() }
+        sumPower = sampleBuffer.sumOf { it.power.toLong() }
+        sumResistance = sampleBuffer.sumOf { it.resistance.toLong() }
+        maxCadenceSeen = sampleBuffer.maxOf { it.cadence }
+        maxPowerSeen = sampleBuffer.maxOf { it.power }
+        val elapsed = sampleBuffer.maxOf { it.tSec } + 1
+        _elapsedSec.value = elapsed
+        val n = sampleBuffer.size
+        _liveAggregates.value = LiveAggregates(
+            avgCadence = (sumCadence / n).toInt(),
+            maxCadence = maxCadenceSeen,
+            avgPower = (sumPower / n).toInt(),
+            maxPower = maxPowerSeen,
+            avgResistance = (sumResistance / n).toInt(),
+        )
+        activeAccumulatedMs = elapsed * TICK_INTERVAL_MS
+        checkpointBegun = true
+        checkpointedCount = n
+        lastFlushElapsed = elapsed
+        _protection.value = RideProtection.OK
+        _goal.value = RideGoal.None
+        autoPauseAllowed = true
+        resetFreewheelTracking()
+        _autoPaused.value = false
+        _isRideActive.value = false
+        _state.value = RideSessionState.Paused
+        rideType = when {
+            videoId != null -> RideType.CLASS
+            gamePlan != null -> RideType.GAMES
+            else -> RideType.JUST_RIDE
+        }
+        runCatching { rideTracker?.begin(rideType) }
         true
     }
 

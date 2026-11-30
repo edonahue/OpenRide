@@ -20,7 +20,11 @@ class RideStateBroadcasterTest {
         assertEquals(125, i.getIntExtra(RideStateBroadcaster.EXTRA_ELAPSED_SEC, -1))
         assertEquals(151, i.getIntExtra(RideStateBroadcaster.EXTRA_POWER_W, -1))
         assertEquals(88, i.getIntExtra(RideStateBroadcaster.EXTRA_CADENCE_RPM, -1))
-        assertEquals(setOf("state", "elapsedSec", "powerW", "cadenceRpm"), i.extras!!.keySet())
+        assertEquals(2, i.getIntExtra(RideStateBroadcaster.EXTRA_API, 0))
+        assertEquals(
+            setOf("apiVersion", "state", "sessionId", "elapsedSec", "powerW", "cadenceRpm", "recoverable"),
+            i.extras!!.keySet(),
+        )
         assertFalse(i.extras!!.keySet().any { it.contains("profile", ignoreCase = true) })
     }
 

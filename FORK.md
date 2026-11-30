@@ -18,9 +18,12 @@ This addresses upstream issue #100's "Background Workout Recording" part.
   touches an earlier checkpoint. Torn lines are skipped and the next append starts a fresh line. A write failure
   never interrupts the ride, but shows a one-line notice (`RideProtection`), and the missed samples are written once
   storage recovers.
-- **Recovery at launch** (`RideRecovery`): every unfinished checkpoint becomes a saved ride with the same aggregates
-  `stop()` computes. It's removed only once the ride is in the database, or can never be (empty, duplicate, rider
-  deleted); any other failure keeps it for the next launch.
+- **Interrupted rides** (`InterruptedRides`, `InterruptedRideDialog`): nothing is saved or deleted without a
+  decision. On the rider picker or the tabs, a dialog names the ride's rider and offers **Resume ride** (within
+  10 minutes; comes back paused; not for games visits), **Save**, **Discard** (with a confirmation) or **Decide later**.
+  Only checkpoints that can never become a ride (empty, already saved, rider deleted) are removed automatically.
+- **No schema change:** the ride's opaque session id lives in the checkpoint, so the database stays identical to
+  upstream's.
 - **Thread safety:** the ticker runs on a background dispatcher while the controls run on the main thread; all ride
   state is behind one lock. **End ride** can't save twice, and a failed save keeps the ride paused for a retry.
 - **Screen off:** `RideService` holds a partial wake lock while recording (10 minutes while auto-paused), and elapsed
@@ -34,8 +37,10 @@ No schema change, no new dependency, no behaviour change for a ride that is neve
 named `openride-hybrid-*.apk`, which upstream never publishes. So a fork install, signed with a different key, is
 never offered an upstream APK it couldn't install. The default stays `real`, so upstream builds are unchanged.
 
-## Ride-state broadcast (for a bike launcher or app switcher)
-`RideStateBroadcaster` sends the implicit broadcast `dev.digitalducktape.openride.action.RIDE_STATE` on every state change and
-every 5 s while a ride is Active or Paused. Extras: `state` (`idle`|`active`|`paused`|`finished`), `elapsedSec`, `powerW`,
-`cadenceRpm`. **There's no rider identity in it.** Only receivers registered at runtime get it, since Android 8+ doesn't
-deliver implicit broadcasts to manifest receivers. A switcher can show "Back to ride" and launch the app's launcher intent.
+## Ride-state broadcast, API 2 (for a bike launcher or app switcher)
+`RideStateBroadcaster` sends `dev.digitalducktape.openride.action.RIDE_STATE` on every state change, every 5 s while a
+ride is Active or Paused, and in reply to `…action.REQUEST_RIDE_STATE`. Extras: `apiVersion` (2), `state`
+(`idle`|`active`|`paused`|`finished`), `sessionId` (opaque), `elapsedSec`, `powerW`, `cadenceRpm`, `recoverable`
+(interrupted rides waiting). **No rider identity.** Build with `-Popenride.companionPackage=<package>` to send it to
+that app only; the default is implicit. Broadcasts aren't authenticated, so receivers should treat them as display
+hints. Only receivers registered at runtime get it.

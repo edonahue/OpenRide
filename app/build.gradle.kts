@@ -59,6 +59,9 @@ android {
         buildConfigField("String", "APTABASE_APP_KEY", "\"$aptabaseAppKey\"")
         buildConfigField("boolean", "TELEMETRY_SEND", "false")
         buildConfigField("boolean", "TELEMETRY_DEBUG_EVENTS", "false")
+        // Fork: the one app (a bike launcher/switcher) the ride-state broadcast is addressed to; empty = implicit.
+        val companion = (project.findProperty("openride.companionPackage") as String?).orEmpty()
+        buildConfigField("String", "COMPANION_PACKAGE", "\"$companion\"")
     }
 
     buildTypes {
