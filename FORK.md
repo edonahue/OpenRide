@@ -28,3 +28,9 @@ No schema change, no new dependency, no behaviour change for a ride that is neve
 `./gradlew :app:assembleDebugReal -Popenride.updateInfix=hybrid` makes the in-app updater look for a release asset
 named `openride-hybrid-*.apk`, which upstream never publishes. So a fork install, signed with a different key, is
 never offered an upstream APK it couldn't install. The default stays `real`, so upstream builds are unchanged.
+
+## Ride-state broadcast (for a bike launcher or app switcher)
+`RideStateBroadcaster` sends the implicit broadcast `dev.digitalducktape.openride.action.RIDE_STATE` on every state change and
+every 5 s while a ride is Active or Paused. Extras: `state` (`idle`|`active`|`paused`|`finished`), `elapsedSec`, `powerW`,
+`cadenceRpm`. **There's no rider identity in it.** Only receivers registered at runtime get it, since Android 8+ doesn't
+deliver implicit broadcasts to manifest receivers. A switcher can show "Back to ride" and launch the app's launcher intent.

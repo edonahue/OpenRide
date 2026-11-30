@@ -1,4 +1,4 @@
-// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): launch-time ride recovery and RideService start/stop. See FORK.md.
+// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): launch-time ride recovery, RideService start/stop and the ride-state broadcast. See FORK.md.
 package dev.digitalducktape.openride
 
 import android.app.Application
@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import dev.digitalducktape.openride.core.ride.RideRecovery
 import dev.digitalducktape.openride.core.ride.RideService
+import dev.digitalducktape.openride.core.ride.RideStateBroadcaster
 import dev.digitalducktape.openride.core.ride.RideSessionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
@@ -53,6 +54,15 @@ class OpenRideApplication : Application() {
                 .distinctUntilChanged()
                 .collect { riding -> if (riding) RideService.start(this@OpenRideApplication) else RideService.stop(this@OpenRideApplication) }
         }
+
+        // Lets a launcher/app switcher on the bike show "Back to ride" while one is recording (no rider identity sent).
+        RideStateBroadcaster(
+            context = this,
+            state = appContainer.rideSessionManager.state,
+            elapsedSec = appContainer.rideSessionManager.elapsedSec,
+            metrics = appContainer.bikeDataSource.metrics,
+            scope = applicationScope,
+        ).start()
 
         // PRD #22/T22: best-effort check for a newer GitHub release on launch. Silent on any
         // failure; if one is found the Home screen shows a dismissible banner. Never installs.
