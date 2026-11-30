@@ -1,3 +1,4 @@
+// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): shows the ride-protection notice. See FORK.md.
 package dev.digitalducktape.openride.ui.ride
 
 import androidx.lifecycle.ViewModel
