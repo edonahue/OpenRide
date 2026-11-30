@@ -61,6 +61,10 @@ private val NO_HEART_RATE: StateFlow<Int?> = MutableStateFlow(null).asStateFlow(
  *   disable auto-pause entirely; the default of 3 s matches the stock bike's freewheel feel.
  * @param telemetry receives `ride_start` / `ride_end` (#85); a failure there never reaches the ride.
  * @param rideTracker collects the per-ride props of `ride_end`; `null` sends defaults.
+ * @param checkpoint crash-safe progress for the ride in progress ([RideCheckpointStore]): written at
+ *   [start], appended every [checkpointEverySec] seconds and on [pause], cleared by [stop]/[discard], so a
+ *   ride survives the process being killed while another app is in front. Best effort: a failure never
+ *   reaches the ride.
  * @param epochMillisProvider supplies the ride's start wall-clock time; injectable so tests
  *   don't depend on real time.
  */
@@ -72,6 +76,8 @@ class RideSessionManager(
     private val autoPauseThresholdSec: Int = 3,
     private val telemetry: Telemetry = NoOpTelemetry,
     private val rideTracker: RideTelemetryTracker? = null,
+    private val checkpoint: RideCheckpointStore = NoOpRideCheckpointStore,
+    private val checkpointEverySec: Int = 10,
     private val epochMillisProvider: () -> Long = System::currentTimeMillis,
 ) {
     private val _state = MutableStateFlow<RideSessionState>(RideSessionState.Idle)
@@ -116,6 +122,17 @@ class RideSessionManager(
     private var zeroCadenceStreak: Int = 0
     private var hasPedaledThisStretch: Boolean = false
     private val sampleBuffer = mutableListOf<RideSample>()
+    // How many of [sampleBuffer]'s samples the checkpoint already holds.
+    private var checkpointedCount: Int = 0
+
+    private fun checkpointMeta() = RideCheckpointMeta(profileId, rideStartEpochMs, videoId, gamePlan)
+
+    /** Appends the samples the checkpoint doesn't have yet. Never throws. */
+    private fun flushCheckpoint() {
+        if (checkpointedCount >= sampleBuffer.size) return
+        val fresh = sampleBuffer.subList(checkpointedCount, sampleBuffer.size).toList()
+        if (runCatching { checkpoint.append(fresh) }.isSuccess) checkpointedCount = sampleBuffer.size
+    }
 
     private var sumCadence: Long = 0
     private var sumPower: Long = 0
@@ -147,6 +164,7 @@ class RideSessionManager(
         this.gamePlan = gamePlan
         rideStartEpochMs = epochMillisProvider()
         sampleBuffer.clear()
+        checkpointedCount = 0
         sumCadence = 0
         sumPower = 0
         sumResistance = 0
@@ -157,6 +175,7 @@ class RideSessionManager(
         autoPauseAllowed = true
         resetFreewheelTracking()
 
+        runCatching { checkpoint.begin(checkpointMeta()) }
         _state.value = RideSessionState.Active
         _isRideActive.value = true
         startTicker()
@@ -204,6 +223,7 @@ class RideSessionManager(
         val current = _state.value
         if (current !is RideSessionState.Active && current !is RideSessionState.Paused) return
         this.gamePlan = gamePlan
+        runCatching { checkpoint.updateMeta(checkpointMeta()) }
     }
 
     /**
@@ -234,6 +254,7 @@ class RideSessionManager(
 
         tickerJob?.cancel()
         tickerJob = null
+        flushCheckpoint()
         _autoPaused.value = false
         _state.value = RideSessionState.Paused
         _isRideActive.value = false
@@ -296,6 +317,7 @@ class RideSessionManager(
         )
 
         val rideId = rideRepository.saveRide(ride, sampleBuffer.toList())
+        runCatching { checkpoint.clear() }
         val savedRide = ride.copy(id = rideId)
         _state.value = RideSessionState.Finished(savedRide)
         reportEnd(RideOutcome.SAVED, DiscardReason.NONE, ride.durationSec)
@@ -323,6 +345,8 @@ class RideSessionManager(
         _elapsedSec.value = 0
         _liveAggregates.value = LiveAggregates()
         sampleBuffer.clear()
+        checkpointedCount = 0
+        runCatching { checkpoint.clear() }
         _goal.value = RideGoal.None
         _state.value = RideSessionState.Idle
         reportEnd(RideOutcome.DISCARDED, reason, activeSec)
@@ -390,6 +414,8 @@ class RideSessionManager(
                 maxCadenceSeen = max(maxCadenceSeen, metrics.cadenceRpm)
                 maxPowerSeen = max(maxPowerSeen, metrics.powerWatts)
 
+                if (checkpointEverySec > 0 && newElapsed % checkpointEverySec == 0) flushCheckpoint()
+
                 val n = sampleBuffer.size
                 _liveAggregates.value = LiveAggregates(
                     avgCadence = (sumCadence / n).toInt(),
@@ -426,6 +452,7 @@ class RideSessionManager(
 
         tickerJob?.cancel()
         tickerJob = null
+        flushCheckpoint()
         _autoPaused.value = true
         _state.value = RideSessionState.Paused
         _isRideActive.value = false

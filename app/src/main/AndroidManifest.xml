@@ -5,6 +5,9 @@
     <!-- Required for the Classes content layer (PRD P0-6, T9/T10): fetching per-channel
          YouTube RSS feeds and loading thumbnails via Coil both need network access. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- RideService: keeps a ride recording while another app is in front (normal-level permissions). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- BLE heart-rate strap pairing/connection (PRD P1-4, T17). Two permission sets, split by
          API level (see core/heartrate/BlePermissions.kt):
@@ -133,6 +136,16 @@
         <!-- Only so the rider can grant Notification access, which Android requires before an
              app may read other apps' media sessions (the mini player). The service does nothing
              with notifications. -->
+        <!-- Foreground only while a ride is Active or Paused (OpenRideApplication starts/stops it). -->
+        <service
+            android:name="dev.digitalducktape.openride.core.ride.RideService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps an indoor cycling workout recording from the bike's sensors while another app is in front" />
+        </service>
+
         <service
             android:name="dev.digitalducktape.openride.core.music.NowPlayingListenerService"
             android:exported="true"

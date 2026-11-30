@@ -83,6 +83,8 @@ import dev.digitalducktape.openride.core.sensor.AffernetBikeDataSource
 import dev.digitalducktape.openride.core.sensor.BikeDataSource
 import dev.digitalducktape.openride.core.sensor.MockBikeDataSource
 import java.io.File
+import dev.digitalducktape.openride.core.ride.FileRideCheckpointStore
+import dev.digitalducktape.openride.core.ride.RideCheckpointStore
 import dev.digitalducktape.openride.core.data.Profile
 import dev.digitalducktape.openride.core.sensor.offlineFor
 import kotlinx.coroutines.CoroutineScope
@@ -201,7 +203,13 @@ class AppContainer(private val applicationContext: Context) {
             heartRateBpm = heartRateManager.bpm,
             telemetry = telemetry,
             rideTracker = rideSessionTracker,
+            checkpoint = rideCheckpointStore,
         )
+    }
+
+    /** Crash-safe progress of the ride in progress, in app-private storage (see [RideCheckpointStore]). */
+    val rideCheckpointStore: RideCheckpointStore by lazy {
+        FileRideCheckpointStore(File(applicationContext.filesDir, "ride-checkpoint"))
     }
 
     /** The tracker rides use: none when this build can't send, so no per-ride work is done for nothing. */

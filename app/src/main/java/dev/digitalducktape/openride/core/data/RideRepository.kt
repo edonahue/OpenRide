@@ -45,6 +45,10 @@ class RideRepository(
 
     suspend fun getRide(rideId: Long): Ride? = rideDao.getById(rideId)
 
+    /** Whether [profileId] already has a ride that started at [startEpochMs] (recovery's duplicate guard). */
+    suspend fun hasRideStartingAt(profileId: Long, startEpochMs: Long): Boolean =
+        startEpochMs in rideDao.getStartTimes(profileId)
+
     suspend fun getSamples(rideId: Long): List<RideSample> = rideDao.getSamples(rideId)
 
     /**

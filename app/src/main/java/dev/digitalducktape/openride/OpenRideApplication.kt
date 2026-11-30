@@ -6,6 +6,11 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.digitalducktape.openride.core.telemetry.AppOpenReporter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import dev.digitalducktape.openride.core.ride.RideRecovery
+import dev.digitalducktape.openride.core.ride.RideService
+import dev.digitalducktape.openride.core.ride.RideSessionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
@@ -32,6 +37,21 @@ class OpenRideApplication : Application() {
         // app update or reinstall never silently loses profiles and ride history. Once per
         // process: the process can also be (re)started straight into the games host.
         appContainer.autoBackupManager.start()
+
+        // A ride the previous process never stopped (killed while another app was in front, a crash,
+        // a reboot) is saved from its checkpoint before anything else can start a new one.
+        applicationScope.launch {
+            RideRecovery.recover(appContainer.rideCheckpointStore, appContainer.rideRepository)
+        }
+
+        // Keep the process at foreground priority while a ride is Active or Paused, so Android doesn't
+        // reclaim it (and the ride) while the rider watches Plex or plays a game on top.
+        applicationScope.launch {
+            appContainer.rideSessionManager.state
+                .map { it == RideSessionState.Active || it == RideSessionState.Paused }
+                .distinctUntilChanged()
+                .collect { riding -> if (riding) RideService.start(this@OpenRideApplication) else RideService.stop(this@OpenRideApplication) }
+        }
 
         // PRD #22/T22: best-effort check for a newer GitHub release on launch. Silent on any
         // failure; if one is found the Home screen shows a dismissible banner. Never installs.
