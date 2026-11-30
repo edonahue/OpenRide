@@ -1,3 +1,5 @@
+// Added 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride). Licensed under the Apache License 2.0,
+// like the rest of OpenRide. See FORK.md.
 package dev.digitalducktape.openride.core.ride
 
 import android.app.Notification

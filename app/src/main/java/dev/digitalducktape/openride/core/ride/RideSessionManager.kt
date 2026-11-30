@@ -1,3 +1,4 @@
+// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): checkpoints the ride in progress (RideCheckpointStore). See FORK.md.
 package dev.digitalducktape.openride.core.ride
 
 import dev.digitalducktape.openride.core.data.Ride

@@ -1,3 +1,4 @@
+// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): wires the ride checkpoint store. See FORK.md.
 package dev.digitalducktape.openride
 
 import android.Manifest

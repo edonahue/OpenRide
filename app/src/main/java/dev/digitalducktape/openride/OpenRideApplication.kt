@@ -1,3 +1,4 @@
+// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): launch-time ride recovery and RideService start/stop. See FORK.md.
 package dev.digitalducktape.openride
 
 import android.app.Application

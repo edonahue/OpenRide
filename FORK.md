@@ -1,0 +1,25 @@
+# About this fork
+
+This is a fork of [digitalducktape/OpenRide](https://github.com/digitalducktape/OpenRide) (Apache License 2.0).
+All original copyright and licence terms apply; `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md` are unchanged.
+Files changed or added here carry a one-line notice at the top, as the licence's section 4(b) asks.
+
+## Branch `hybrid/background-ride`: a ride survives other apps and process death
+On the bike's 2 GB tablet, a rider may open Plex, a game or another app mid-ride. OpenRide keeps timing in the
+background, but its process then sits in Android's cached tier, the first to be reclaimed under memory pressure,
+and every sample lives only in memory until **End ride**. A reclaim, crash or reboot loses the whole ride.
+This addresses upstream issue #100's "Background Workout Recording" part.
+
+- **`RideService`** (`core/ride/RideService.kt`): a foreground service that exists only while a ride is Active or
+  Paused ("Ride in progress" notification; tap returns to the app). It does no work itself; it keeps the process at
+  foreground priority. `specialUse` type with a subtype description; `START_NOT_STICKY`.
+- **Crash-safe checkpoints** (`core/ride/RideCheckpoint.kt`): `RideSessionManager` writes the ride's metadata at
+  start and appends per-second samples every 10 s and on pause to `files/ride-checkpoint/` (atomic metadata, an
+  append-only CSV with fsync). Stop and discard clear it. Failures never reach the ride.
+- **Recovery at launch** (`RideRecovery`): an unfinished checkpoint becomes a normal saved ride with the same
+  aggregates `stop()` computes. It's never duplicated (same profile and start time already saved), and dropped
+  when empty or when the rider was deleted.
+- **Tests:** 9 new unit tests in `RideCheckpointTest`. The full suite passes (1177/1177) with
+  `./gradlew :app:testDebugUnitTest`.
+
+No schema change, no new dependency, no behaviour change for a ride that is never interrupted.

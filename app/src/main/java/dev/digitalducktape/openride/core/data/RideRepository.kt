@@ -1,3 +1,4 @@
+// Modified 2026-11-30 in the edonahue/OpenRide fork (branch hybrid/background-ride): adds hasRideStartingAt for ride recovery. See FORK.md.
 package dev.digitalducktape.openride.core.data
 
 import androidx.room.RoomDatabase
